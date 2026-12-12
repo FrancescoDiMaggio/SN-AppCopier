@@ -1,58 +1,107 @@
 # App Copier
 
-**[Download App Copier (app-copier-1.0.0.xml.zip)](https://raw.githubusercontent.com/arizzi74/App-Copier/main/app-copier-1.0.0.xml.zip)**
-
 ## What it does
 
 App Copier is a small tool for ServiceNow that lets you copy a custom
-application from one instance to another — for example, from a development
-instance to a test instance, or between two demo instances — without
-rebuilding or reinstalling it from scratch.
+application built with the Now SDK / Build Agent from one instance to another —
+for example, from a development instance to a test instance, or between two demo
+instances — without rebuilding or reinstalling it from scratch.
 
 It adds a single page to your instance where you pick an app, point it at
-another instance, and copy it across. Everything runs from your browser; no
-extra software is needed once it's installed.
+another instance, and copy its files across. Everything is driven from that
+page; no extra software is needed once it's installed.
+
+## Requirements
+
+- **Admin** access on the instance where App Copier is installed, and an admin
+  account on the target instance.
+- The app you copy must live in a Build Agent / Glider **workspace** on the
+  source instance, and the target instance needs at least one workspace to copy
+  into.
 
 ## Installing it
 
-1. Download the file linked at the top of this page.
-2. Unzip it — you'll get `app-copier-1.0.0.xml`.
-3. In the ServiceNow instance where you want to use App Copier, go to
-   **System Update Sets → Import Update Set from XML**, upload the file, then
-   **Preview** and **Commit** it.
-4. Open the tool from the navigator: **All → App Copier → Copy application**,
+1. Get an up-to-date `.xml` update set of App Copier: generate it from an
+   instance where App Copier is already installed, as described in
+   [Generating the App Copier update set](#generating-the-app-copier-update-set),
+   or build and install it from source (see
+   [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md)).
+2. In the ServiceNow instance where you want to use App Copier, go to
+   **System Update Sets → Retrieved Update Sets → Import Update Set from XML**,
+   upload the file, then open the retrieved update set, **Preview** it and
+   **Commit** it.
+3. Open the tool from the navigator: **All → App Copier → Copy application**,
    or go directly to `https://<your-instance>.service-now.com/x_snc_appcopy_copier.do`.
-
-You'll need admin access on the instance to install and use it.
 
 ## Using it
 
-- **Copy** — pick the app you want to copy, enter the target instance's URL
-  and login details, and start the copy. Files are added or updated on the
-  target; nothing is removed unless you turn on Mirror.
-- **Mirror** — makes the target an exact match of the source, including
-  removing anything on the target that isn't in the source. You'll always see
-  what's about to be removed and have to confirm before anything happens.
-- **Exclusions** — some folders (`node_modules`, `dist/app` and `.git`) are
-  skipped by default since they're not needed on the target. You can exclude more, or include
-  them back, before copying.
-- **Create a new app** — instead of copying into an app that already exists on
-  the target, you can create a fresh copy under a new name.
-- **Saved targets** — when you authenticate with **Remember this target**
-  ticked (the default), the target URL, username and password are saved for
-  your user. Next time, pick it from **Saved targets** and click **Use** — no
-  need to type the password again. Remove one with its **×** button (you'll be
-  asked to confirm). Untick the box to connect without saving anything.
+The page walks you through three steps.
+
+1. **Source application** — choose a workspace and an application on this
+   instance. You'll see a summary (files, folders, total size, what will be
+   copied and what is excluded, most common file types) and a browsable file
+   tree.
+2. **Target instance** — enter the target URL, username and password and click
+   **Authenticate**, or pick a saved target. Then choose the target workspace
+   and either an existing app to copy into, or **Create a new app**.
+3. **Copy** — review the one-line summary of what will happen and click
+   **Copy files**. A progress bar and a log show each step as it runs.
+
+### Features
+
+- **Copy (overlay)** — files are added or updated on the target; nothing is
+  removed unless you turn on Mirror.
+- **Mirror** (existing apps only) — makes the target match the source, removing
+  anything on the target that isn't in the source. Before anything is written
+  you'll see the list of what would be removed and must confirm; if you decline,
+  the copy runs as a normal overlay. Paths you excluded are never removed.
+- **Exclusions** — `node_modules`, `dist/app` and `.git` are skipped by default.
+  Add more paths in the text box, untick folders or files in the tree, remove an
+  exclusion with its **×**, or click **Reset to defaults**.
+- **Create a new app** — creates a fresh application on the target. The name and
+  scope are pre-filled with the source app's own name and scope; change them if
+  needed (copying to the same instance requires a different scope).
+- **Automatic retargeting** — after the copy, `now.config.json` on the target is
+  rewritten to point at the destination app (its sys_id, scope and name), so the
+  copied app can be built and installed there straight away.
+- **Saved targets** — when you authenticate with **Remember this target** ticked
+  (the default), the target URL, username and password are saved for your user.
+  Next time, pick it from **Saved targets** and click **Use** — no need to type
+  the password again. **Use a different target** switches back to manual entry,
+  and the **×** button removes a saved target (you'll be asked to confirm).
+  Untick the box to connect without saving anything.
+- **Show / hide password** — the eye button next to the password field reveals
+  what you typed.
+
+## Generating the App Copier update set
+
+The page header has a **Generate App Copier update set** button, so you can
+produce an up-to-date installable file for App Copier itself — for example to
+install it on another instance after a change. Always generate a fresh one this
+way rather than reusing an old export.
+
+1. Click **Generate App Copier update set**. The App Copier application record
+   opens in a new tab.
+2. Click **Publish to Update Set...** and leave **Include demo data** unticked.
+3. Open the update set that was created and click **Export to XML**.
+
+The resulting XML is installed exactly as described in
+[Installing it](#installing-it). Saved targets and their passwords are data,
+not application files, so they are never included in the update set.
 
 ## Good to know
 
-- The copy happens directly between your browser and the two instances —
-  nothing is sent anywhere else.
-- If a copy is interrupted partway through, the target is left as it was; it
-  won't be left half-copied or emptied out.
+- Calls to the target instance go through App Copier on the instance where it
+  is installed (the browser cannot call another instance directly). Nothing is
+  sent to any third party.
+- Files are copied in batches. If a copy is interrupted, the batches already
+  sent stay on the target, and nothing is deleted: with Mirror on, removals only
+  happen after every file has been copied. Running the copy again completes it.
 - Saved passwords are stored encrypted on the instance where App Copier is
-  installed, are visible only to the user who saved them, and are never sent
-  back to the browser.
+  installed, are visible only to the user who saved them (not even other admins
+  can read them), and are never sent back to the browser.
+- After reinstalling App Copier, hard-reload its page so the browser picks up
+  the new version.
 
 ---
 
