@@ -135,12 +135,24 @@ some of the code looks the way it does.
 
 1. Resolve or create the destination app (`/create-app`, then register it as a
    folder in the target `.code-workspace` via `/apply`).
-2. Read the target's current tree so existing paths go in `update` and new ones
-   in `create`.
-3. Create the folder entries.
-4. Read source blobs and push them in batches of 40 files / 3 MB.
+2. Read the target's current tree (path and checksum of every entry) so
+   existing paths go in `update` and new ones in `create`.
+3. Plan the copy (`planCopy`): each included source file is **new** (not on the
+   target), **changed** (on the target with a different or missing checksum) or
+   **unchanged** (same SHA-1 checksum on both sides). The plan is logged —
+   `Plan: X new, Y changed, Z unchanged`, plus `W to remove` when Mirror is
+   confirmed. Unchanged files are neither read from the source nor sent.
+   **Force full copy** (`ac-force-full`) puts every included file in the copy
+   set, as before incremental copy existed.
+4. Create the folder entries.
+5. Read source blobs for the files to copy and push them in batches of 40 files
+   / 3 MB. The progress bar counts the batches actually sent; if nothing needs
+   copying the log says so and the run goes straight on to the next steps.
 
-5. Rewrite `now.config.json` so it describes its new home.
+6. Rewrite `now.config.json` so it describes its new home. This always runs,
+   from the source content, whether or not the file was in the copy set. Since
+   the target holds the retargeted version, its checksum normally differs from
+   the source and `now.config.json` shows up as "changed" in the plan.
 
 By default nothing is deleted on the target: a copy is an overlay, so the target
 ends up as the union of both trees with the source winning on any shared path.

@@ -482,7 +482,8 @@
         box.className = 'ac-note ac-info'
         box.textContent = 'Copy ' + files.length + ' files (' + bytes(totalBytes) + ') from "' + state.src.appName +
             '" to ' + destination + '.' +
-            (mirrorEnabled() ? ' Files on the target that do not exist in the source will be deleted.' : '')
+            (mirrorEnabled() ? ' Files on the target that do not exist in the source will be deleted.' : '') +
+            (state.tgt.mode === 'existing' && !el('ac-force-full').checked ? ' Files already identical on the target are skipped.' : '')
         button.disabled = files.length === 0
     }
 
@@ -931,6 +932,27 @@
         return batches
     }
 
+    /**
+     * Sort the included source files into new / changed / unchanged against
+     * the target. `existing` maps each target path to its checksum (or `true`
+     * when the target gave none). A file is unchanged only when both sides
+     * report the same non-empty checksum; anything uncertain is copied.
+     * `force` copies everything, as a full copy always did.
+     */
+    function planCopy(files, existing, force) {
+        var plan = { toCopy: [], added: [], changed: [], unchanged: [] }
+        for (var i = 0; i < files.length; i++) {
+            var file = files[i]
+            var have = existing[file.path]
+            var same = typeof have === 'string' && !!file.checksum && have === file.checksum
+            if (!have) plan.added.push(file)
+            else if (same) plan.unchanged.push(file)
+            else plan.changed.push(file)
+            if (force || !same) plan.toCopy.push(file)
+        }
+        return plan
+    }
+
     // The payload is uploaded to a transfer buffer row on this instance with
     // the platform Attachment API, then streamed out by the proxy. Going via
     // an attachment keeps the bytes intact: GlideSysAttachment.writeBase64()
@@ -1203,7 +1225,9 @@
         var targetEntries = []
         var surplus = []
         var copied = 0
-        var batches = batchFiles(files)
+        var force = el('ac-force-full').checked
+        var plan = null
+        var batches = []
 
         ensureDestinationApp()
             .then(function (destination) {
@@ -1223,7 +1247,7 @@
                     if (uri.indexOf(prefix) !== 0) continue
                     var path = uri.slice(prefix.length)
                     if (!path) continue
-                    existing[path] = true
+                    existing[path] = String(rows[i].checksum || '') || true
                     targetEntries.push({
                         path: path,
                         type: String(rows[i].type || 'file').toLowerCase() === 'dir' ? 'dir' : 'file',
@@ -1255,6 +1279,14 @@
                     }
                 }
 
+                // Incremental copy (#4): only new and changed files are sent.
+                plan = planCopy(files, existing, force)
+                batches = batchFiles(plan.toCopy)
+                log('Plan: ' + plan.added.length + ' new, ' + plan.changed.length + ' changed, ' +
+                    plan.unchanged.length + ' unchanged' + (surplus.length ? ', ' + surplus.length + ' to remove' : '') +
+                    (force && plan.unchanged.length ? ' — Force full copy: unchanged files are sent too.' : '.'))
+                // End incremental copy (#4).
+
                 var dirs = includedDirs()
                 if (!dirs.length) return null
                 var now = Date.now()
@@ -1266,7 +1298,11 @@
                 return applyChanges(create, [], [])
             })
             .then(function () {
-                log('Copying ' + files.length + ' files in ' + batches.length + ' batch(es)…')
+                if (!batches.length) {
+                    log('Nothing to copy — all ' + files.length + ' files are already identical on the target.', 'ok')
+                    return null
+                }
+                log('Copying ' + plan.toCopy.length + ' files in ' + batches.length + ' batch(es)…')
                 var chain = Promise.resolve()
                 batches.forEach(function (batch, index) {
                     chain = chain.then(function () {
@@ -1286,10 +1322,12 @@
                 return retargetNowConfig(app)
             })
             .then(function () {
-                log('Done. ' + copied + ' files copied into "' + app.name + '".', 'ok')
+                var skipped = force ? 0 : plan.unchanged.length
+                var skippedText = skipped ? ', ' + skipped + ' unchanged skipped' : ''
+                log('Done. ' + copied + ' files copied into "' + app.name + '"' + skippedText + '.', 'ok')
                 el('ac-copy-summary').className = 'ac-note ac-ok'
                 el('ac-copy-summary').textContent = copied + ' files copied into "' + app.name + '" on ' +
-                    el('ac-tgt-url').value.trim() + '.'
+                    el('ac-tgt-url').value.trim() + skippedText + '.'
                 progress(1, 1)
             })
             .catch(function (error) {
@@ -1419,6 +1457,7 @@
     })
 
     el('ac-mirror').addEventListener('change', renderSummary)
+    el('ac-force-full').addEventListener('change', renderSummary)
 
     el('ac-copy-run').addEventListener('click', startCopy)
 

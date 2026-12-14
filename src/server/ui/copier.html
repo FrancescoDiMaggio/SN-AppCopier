@@ -311,6 +311,9 @@
     .ac-remember { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; font-size: 13px; cursor: pointer; }
     .ac-remember input { margin: 0; flex: none; cursor: pointer; }
     .ac-remember input:focus-visible { outline: 2px solid var(--ac-infinite); outline-offset: 2px; }
+    .ac-force { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; font-size: 13px; cursor: pointer; }
+    .ac-force input { margin: 0; flex: none; cursor: pointer; }
+    .ac-force input:focus-visible { outline: 2px solid var(--ac-infinite); outline-offset: 2px; }
 
     @media (max-width: 640px) {
       .ac-head { padding: 26px 22px 22px; }
@@ -476,6 +479,10 @@
       </header>
       <div class="ac-body">
         <div id="ac-copy-summary" class="ac-note ac-info">Pick a source application and a target destination.</div>
+        <label class="ac-force" for="ac-force-full">
+          <input type="checkbox" id="ac-force-full" />
+          <span>Force full copy <span class="ac-muted">(re-send every included file, even those already identical on the target)</span></span>
+        </label>
         <div class="ac-row" style="margin-top: 16px;">
           <button type="button" id="ac-copy-run" disabled="disabled">Copy files</button>
         </div>

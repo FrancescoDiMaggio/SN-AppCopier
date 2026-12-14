@@ -51,6 +51,13 @@ The page walks you through three steps.
 
 - **Copy (overlay)** — files are added or updated on the target; nothing is
   removed unless you turn on Mirror.
+- **Incremental copy** — before writing, each included file is compared with
+  the target by checksum and classified as new, changed or unchanged. Only new
+  and changed files are read from the source and sent; the log shows the plan
+  first ("Plan: 12 new, 5 changed, 583 unchanged", plus "N to remove" with
+  Mirror). A copy into a new or empty app copies everything, as before.
+- **Force full copy** — tick it in step 3 to re-send every included file, even
+  those already identical on the target.
 - **Mirror** (existing apps only) — makes the target match the source, removing
   anything on the target that isn't in the source. Before anything is written
   you'll see the list of what would be removed and must confirm; if you decline,
