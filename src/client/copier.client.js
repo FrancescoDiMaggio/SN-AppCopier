@@ -135,8 +135,10 @@
     }
 
     // Pass `target: {}` for local-only routes (saved target list/delete).
-    function call(path, payload) {
-        if (payload.target === undefined) payload.target = target()
+    // `creds` pins the target explicitly (a running copy passes its snapshot);
+    // without it the live form / saved target is used.
+    function call(path, payload, creds) {
+        if (payload.target === undefined) payload.target = creds || target()
         return fetch(API + path, {
             method: 'POST',
             credentials: 'same-origin',
@@ -294,15 +296,17 @@
 
     // --------------------------------------------------------- exclusions
 
-    function isExcluded(relative) {
-        for (var i = 0; i < state.excludes.length; i++) {
-            var prefix = state.excludes[i]
+    function isExcluded(relative, excludes) {
+        excludes = excludes || state.excludes
+        for (var i = 0; i < excludes.length; i++) {
+            var prefix = excludes[i]
             if (relative === prefix || relative.indexOf(prefix + '/') === 0) return true
         }
         return false
     }
 
     function addExclude(raw) {
+        if (state.busy) return
         var value = String(raw || '').trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '')
         if (!value) return
         if (state.excludes.indexOf(value) < 0) state.excludes.push(value)
@@ -310,6 +314,7 @@
     }
 
     function removeExclude(value) {
+        if (state.busy) return
         var at = state.excludes.indexOf(value)
         if (at >= 0) state.excludes.splice(at, 1)
         renderSource()
@@ -355,20 +360,26 @@
         return out
     }
 
-    function includedFiles() {
+    // `run` (optional) is a copy snapshot: its entries and exclusions are used
+    // instead of the live page state.
+    function includedFiles(run) {
+        var entries = run ? run.src.entries : state.src.entries
+        var excludes = run ? run.excludes : state.excludes
         var out = []
-        for (var i = 0; i < state.src.entries.length; i++) {
-            var entry = state.src.entries[i]
-            if (entry.type === 'file' && !isExcluded(entry.path)) out.push(entry)
+        for (var i = 0; i < entries.length; i++) {
+            var entry = entries[i]
+            if (entry.type === 'file' && !isExcluded(entry.path, excludes)) out.push(entry)
         }
         return out
     }
 
-    function includedDirs() {
+    function includedDirs(run) {
+        var entries = run ? run.src.entries : state.src.entries
+        var excludes = run ? run.excludes : state.excludes
         var out = []
-        for (var i = 0; i < state.src.entries.length; i++) {
-            var entry = state.src.entries[i]
-            if (entry.type === 'dir' && !isExcluded(entry.path)) out.push(entry.path)
+        for (var i = 0; i < entries.length; i++) {
+            var entry = entries[i]
+            if (entry.type === 'dir' && !isExcluded(entry.path, excludes)) out.push(entry.path)
         }
         return out
     }
@@ -414,7 +425,8 @@
     function renderChips() {
         var html = state.excludes.map(function (value) {
             return '<span class="ac-chip">' + esc(value) +
-                '<button type="button" data-remove="' + esc(value) + '" title="Stop excluding">&#215;</button></span>'
+                '<button type="button" data-remove="' + esc(value) + '" title="Stop excluding"' +
+                (state.busy ? ' disabled="disabled"' : '') + '>&#215;</button></span>'
         }).join('')
         el('ac-src-chips').innerHTML = html || '<span class="ac-muted">Nothing excluded — every file will be copied.</span>'
     }
@@ -438,7 +450,7 @@
                 ? '<span class="ac-twist" data-toggle="' + esc(node.path) + '">' + (collapsed ? '&#9656;' : '&#9662;') + '</span>'
                 : '<span class="ac-twist"></span>') +
             '<input type="checkbox" data-include="' + esc(node.path) + '"' + (excluded ? '' : ' checked="checked"') +
-            (parentExcluded ? ' disabled="disabled"' : '') + ' title="Include in the copy" />' +
+            (parentExcluded || state.busy ? ' disabled="disabled"' : '') + ' title="Include in the copy" />' +
             '<span class="ac-name">' + esc(node.name) + (isDir ? '/' : '') + '</span>' +
             (isDir ? '' : '<span class="ac-size">' + esc(bytes(node.size)) + '</span>') +
             '</div>'
@@ -720,10 +732,10 @@
                 (isActive ? ' · in use' : '') + '</span>' +
                 '</div>' +
                 '<button type="button" class="ac-ghost ac-small" data-use-target="' + esc(item.id) + '"' +
-                ' aria-label="Use ' + esc(label) + '"' + (isActive ? ' disabled="disabled"' : '') + '>' +
+                ' aria-label="Use ' + esc(label) + '"' + (isActive || state.busy ? ' disabled="disabled"' : '') + '>' +
                 (isActive ? 'In use' : 'Use') + '</button>' +
                 '<button type="button" class="ac-saved-remove" data-remove-target="' + esc(item.id) + '"' +
-                ' aria-label="Remove ' + esc(label) + '" title="Remove">&#215;</button>' +
+                ' aria-label="Remove ' + esc(label) + '" title="Remove"' + (state.busy ? ' disabled="disabled"' : '') + '>&#215;</button>' +
                 '</li>'
         }).join('')
         var empty = el('ac-saved-empty')
@@ -792,6 +804,9 @@
      * or picks "Use a different target"; `clear` empties the fields too.
      */
     function useManual(clear) {
+        // A running copy works from its own snapshot; never touch the target
+        // selection under it.
+        if (state.busy) return
         var wasSaved = !!state.saved.active
         state.saved.active = null
         var pass = el('ac-tgt-pass')
@@ -815,7 +830,7 @@
 
     function removeSaved(id) {
         var item = findSaved(id)
-        if (!item) return
+        if (!item || state.busy) return
         if (!confirm('Remove the saved target ' + savedLabel(item) + '?\n\nIts stored password is deleted from this instance.')) return
         call('/targets/delete', { target: {}, id: id })
             .then(function () {
@@ -846,6 +861,7 @@
     }
 
     function connectTarget() {
+        if (state.busy) return
         var creds = target()
         if (!creds.url || !creds.user) {
             note('ac-tgt-note', 'err', 'An instance URL and a username are required.')
@@ -958,15 +974,15 @@
     // an attachment keeps the bytes intact: GlideSysAttachment.writeBase64()
     // returns null in a scoped context, and RESTMessageV2.setRequestBody()
     // only takes a string, so neither can carry binary safely.
-    function applyChanges(create, update, blobs, remove) {
+    function applyChanges(run, create, update, blobs, remove) {
         var boundary = newBoundary()
         var payload = buildMultipart(boundary, { create: create, update: update, remove: remove || [] }, blobs)
-        return call('/buffer', {})
+        return call('/buffer', {}, run.target)
             .then(function (buffer) {
                 return uploadPayload(buffer, payload)
             })
             .then(function (attachmentId) {
-                return call('/apply', { boundary: boundary, attachmentId: attachmentId })
+                return call('/apply', { boundary: boundary, attachmentId: attachmentId }, run.target)
             })
     }
 
@@ -997,23 +1013,24 @@
         })
     }
 
-    function ensureDestinationApp() {
-        if (state.tgt.mode !== 'new') {
+    function ensureDestinationApp(run) {
+        var dest = run.dest
+        if (dest.mode !== 'new') {
             // The scope is needed to retarget now.config.json, and the workspace
             // folder only gives a display label — read the real record.
-            return call('/app', { sysId: state.tgt.appId }).then(function (record) {
+            return call('/app', { sysId: dest.appId }, run.target).then(function (record) {
                 return {
-                    sysId: state.tgt.appId,
-                    name: record.name || state.tgt.appName,
+                    sysId: dest.appId,
+                    name: record.name || dest.appName,
                     scope: record.scope || '',
                     created: false
                 }
             })
         }
-        var name = el('ac-new-name').value.trim()
-        var scope = el('ac-new-scope').value.trim()
+        var name = dest.newName
+        var scope = dest.newScope
         log('Creating application "' + name + '" (' + scope + ') on the target…')
-        return call('/create-app', { name: name, scope: scope, description: 'Copied from ' + (CTX.host || 'another instance') })
+        return call('/create-app', { name: name, scope: scope, description: 'Copied from ' + (CTX.host || 'another instance') }, run.target)
             .then(function (created) {
                 log('Created ' + created.name + ' — sys_id ' + created.sysId, 'ok')
                 return { sysId: created.sysId, name: created.name, scope: created.scope, created: true }
@@ -1058,7 +1075,7 @@
      * everything it had rather than being emptied for a transfer that never
      * completed.
      */
-    function mirrorTarget(app, surplus) {
+    function mirrorTarget(run, app, surplus) {
         if (!surplus.length) return Promise.resolve(0)
         log('Mirror: removing ' + describeSurplus(surplus) + ' not present in the source…')
 
@@ -1079,7 +1096,7 @@
                         if (entry.checksum) change.checksum = entry.checksum
                         return change
                     })
-                    return applyChanges([], [], [], remove).then(function () {
+                    return applyChanges(run, [], [], [], remove).then(function () {
                         removed += chunk.length
                     })
                 })
@@ -1099,8 +1116,8 @@
      *
      * So the copy is not finished until that file describes its new home.
      */
-    function retargetNowConfig(app) {
-        var entry = includedFiles().filter(function (file) { return file.path === 'now.config.json' })[0]
+    function retargetNowConfig(run, app) {
+        var entry = includedFiles(run).filter(function (file) { return file.path === 'now.config.json' })[0]
         if (!entry) return Promise.resolve(false)
 
         return sourceFiles([entry.uri]).then(function (parts) {
@@ -1124,6 +1141,7 @@
             var now = Date.now()
             return sha1Hex(bytes).then(function (checksum) {
                 return applyChanges(
+                    run,
                     [],
                     [{
                         checksum: checksum,
@@ -1143,8 +1161,8 @@
         })
     }
 
-    function registerInWorkspace(app) {
-        var doc = state.tgt.workspaceJson || {}
+    function registerInWorkspace(run, app) {
+        var doc = run.dest.workspaceJson || {}
         var folders = doc.folders || []
         var uri = 'now-file:/' + app.sysId
         for (var i = 0; i < folders.length; i++) {
@@ -1156,7 +1174,7 @@
 
         var text = JSON.stringify(doc, null, 4)
         var content = utf8(text)
-        var workspace = state.tgt.workspace
+        var workspace = run.dest.workspace
         var now = Date.now()
         log('Registering the app in workspace "' + workspace.name + '"…')
 
@@ -1169,11 +1187,11 @@
                 type: 'file',
                 uri: workspace.uri
             }
-            return applyChanges([], [entry], [{ name: checksum, content: content }])
+            return applyChanges(run, [], [entry], [{ name: checksum, content: content }])
         })
     }
 
-    function copyBatch(app, batch, existing) {
+    function copyBatch(run, app, batch, existing) {
         var uris = batch.map(function (entry) { return entry.uri })
         return sourceFiles(uris).then(function (parts) {
             var create = []
@@ -1186,6 +1204,7 @@
                 var content = parts[entry.checksum]
                 if (!content) {
                     log('skipped ' + entry.path + ' — the source returned no content', 'err')
+                    run.skipped.push(entry.path)
                     continue
                 }
                 var change = {
@@ -1204,18 +1223,83 @@
                 }
             }
             if (!create.length && !update.length) return 0
-            return applyChanges(create, update, blobs).then(function () {
+            return applyChanges(run, create, update, blobs).then(function () {
                 return create.length + update.length
             })
         })
     }
 
+    // Source and target controls that must not change while a copy runs.
+    var LOCKED_IDS = [
+        'ac-src-ws', 'ac-src-app', 'ac-src-reload',
+        'ac-src-exclude-input', 'ac-src-exclude-add', 'ac-src-exclude-reset',
+        'ac-tgt-url', 'ac-tgt-user', 'ac-tgt-pass', 'ac-tgt-pass-toggle',
+        'ac-tgt-remember', 'ac-tgt-connect', 'ac-saved-clear',
+        'ac-tgt-ws', 'ac-tgt-app', 'ac-mirror', 'ac-force-full', 'ac-new-name', 'ac-new-scope'
+    ]
+
+    /**
+     * Disable (or restore) the source and target controls. Only controls that
+     * were enabled are touched, so ones disabled for their own reasons (e.g.
+     * the app picker before a workspace is chosen) stay that way. Rendered
+     * lists (tree, chips, saved targets) read `state.busy` themselves and are
+     * simply re-rendered.
+     */
+    function setLocked(locked) {
+        var controls = LOCKED_IDS.map(el)
+        var modes = document.getElementsByName('ac-dest-mode')
+        for (var i = 0; i < modes.length; i++) controls.push(modes[i])
+        for (var c = 0; c < controls.length; c++) {
+            var control = controls[c]
+            if (!control) continue
+            if (locked) {
+                if (!control.disabled) {
+                    control.disabled = true
+                    control.setAttribute('data-ac-locked', '1')
+                }
+            } else if (control.getAttribute('data-ac-locked')) {
+                control.disabled = false
+                control.removeAttribute('data-ac-locked')
+            }
+        }
+        renderChips()
+        if (state.src.tree) renderTree()
+        renderSaved()
+    }
+
     function startCopy() {
-        var files = includedFiles()
+        if (state.busy) return
+
+        // Everything the copy needs is frozen here: the page stays locked while
+        // it runs, but no call made from now on reads the live form or state.
+        var creds = target()
+        var run = {
+            target: Object.freeze(creds),
+            host: creds.url,
+            src: {
+                appId: state.src.appId,
+                appName: state.src.appName,
+                entries: state.src.entries.slice()
+            },
+            excludes: state.excludes.slice(),
+            dest: {
+                mode: state.tgt.mode,
+                appId: state.tgt.appId,
+                appName: state.tgt.appName,
+                newName: el('ac-new-name').value.trim(),
+                newScope: el('ac-new-scope').value.trim(),
+                workspace: state.tgt.workspace,
+                workspaceJson: state.tgt.workspaceJson
+            },
+            mirror: mirrorEnabled(),
+            skipped: []
+        }
+        var files = includedFiles(run)
         if (!files.length) return
 
         state.busy = true
         el('ac-copy-run').disabled = true
+        setLocked(true)
         logReset()
         el('ac-copy-summary').className = 'ac-note ac-info'
         el('ac-copy-summary').textContent = 'Copying…'
@@ -1229,14 +1313,14 @@
         var plan = null
         var batches = []
 
-        ensureDestinationApp()
+        ensureDestinationApp(run)
             .then(function (destination) {
                 app = destination
-                return app.created ? registerInWorkspace(app) : null
+                return app.created ? registerInWorkspace(run, app) : null
             })
             .then(function () {
                 log('Reading the target file tree…')
-                return call('/state', { uris: ['now-file:/' + app.sysId] })
+                return call('/state', { uris: ['now-file:/' + app.sysId] }, run.target)
             })
             .then(function (payload) {
                 var rows = (payload && payload.files) || []
@@ -1259,7 +1343,7 @@
 
                 // Confirm before anything is written, so declining leaves the
                 // target exactly as it was.
-                if (mirrorEnabled()) {
+                if (run.mirror) {
                     surplus = surplusTargetEntries(targetEntries)
                     if (!surplus.length) {
                         log('Mirror: nothing on the target is missing from the source.')
@@ -1270,7 +1354,7 @@
                         var more = surplus.length > 10 ? '\n  …and ' + (surplus.length - 10) + ' more' : ''
                         if (!confirm(
                             'Mirror will permanently delete ' + describeSurplus(surplus) + ' from "' + app.name +
-                            '" on ' + el('ac-tgt-url').value.trim() + ':\n\n' + sample + more +
+                            '" on ' + run.host + ':\n\n' + sample + more +
                             '\n\nThis cannot be undone. Continue?'
                         )) {
                             surplus = []
@@ -1287,7 +1371,7 @@
                     (force && plan.unchanged.length ? ' — Force full copy: unchanged files are sent too.' : '.'))
                 // End incremental copy (#4).
 
-                var dirs = includedDirs()
+                var dirs = includedDirs(run)
                 if (!dirs.length) return null
                 var now = Date.now()
                 var create = dirs.filter(function (path) { return !existing[path] }).map(function (path) {
@@ -1295,7 +1379,7 @@
                 })
                 if (!create.length) return null
                 log('Creating ' + create.length + ' folders…')
-                return applyChanges(create, [], [])
+                return applyChanges(run, create, [], [])
             })
             .then(function () {
                 if (!batches.length) {
@@ -1306,7 +1390,7 @@
                 var chain = Promise.resolve()
                 batches.forEach(function (batch, index) {
                     chain = chain.then(function () {
-                        return copyBatch(app, batch, existing).then(function (count) {
+                        return copyBatch(run, app, batch, existing).then(function (count) {
                             copied += count
                             progress(index + 1, batches.length)
                             log('batch ' + (index + 1) + '/' + batches.length + ' — ' + count + ' files')
@@ -1316,19 +1400,31 @@
                 return chain
             })
             .then(function () {
-                return mirrorTarget(app, surplus)
+                return mirrorTarget(run, app, surplus)
             })
             .then(function () {
-                return retargetNowConfig(app)
+                return retargetNowConfig(run, app)
             })
             .then(function () {
-                var skipped = force ? 0 : plan.unchanged.length
-                var skippedText = skipped ? ', ' + skipped + ' unchanged skipped' : ''
-                log('Done. ' + copied + ' files copied into "' + app.name + '"' + skippedText + '.', 'ok')
+                progress(1, 1)
+                var unchanged = force ? 0 : plan.unchanged.length
+                var unchangedText = unchanged ? ', ' + unchanged + ' unchanged skipped' : ''
+                var skipped = run.skipped
+                if (skipped.length) {
+                    // An incomplete copy must not look like a successful one.
+                    log(skipped.length + ' file(s) were skipped because the source returned no content:', 'warn')
+                    skipped.forEach(function (path) { log('  ' + path, 'warn') })
+                    log('Finished with warnings. ' + copied + ' files copied into "' + app.name + '", ' +
+                        skipped.length + ' skipped' + unchangedText + '.', 'warn')
+                    el('ac-copy-summary').className = 'ac-note ac-warn'
+                    el('ac-copy-summary').textContent = 'Copied ' + copied + ' files into "' + app.name + '" on ' +
+                        run.host + unchangedText + ' — ' + skipped.length + ' file(s) skipped, see log.'
+                    return
+                }
+                log('Done. ' + copied + ' files copied into "' + app.name + '"' + unchangedText + '.', 'ok')
                 el('ac-copy-summary').className = 'ac-note ac-ok'
                 el('ac-copy-summary').textContent = copied + ' files copied into "' + app.name + '" on ' +
-                    el('ac-tgt-url').value.trim() + skippedText + '.'
-                progress(1, 1)
+                    run.host + unchangedText + '.'
             })
             .catch(function (error) {
                 log('FAILED: ' + errorText(error), 'err')
@@ -1337,6 +1433,7 @@
             })
             .then(function () {
                 state.busy = false
+                setLocked(false)
                 el('ac-copy-run').disabled = false
             })
     }
@@ -1370,6 +1467,7 @@
         if (event.key === 'Enter') { event.preventDefault(); el('ac-src-exclude-add').click() }
     })
     el('ac-src-exclude-reset').addEventListener('click', function () {
+        if (state.busy) return
         state.excludes = DEFAULT_EXCLUDES.slice()
         renderSource()
     })
